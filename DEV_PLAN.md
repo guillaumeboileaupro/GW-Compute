@@ -54,3 +54,19 @@ Benchmark scaling, worker memory, scheduler overhead, recovery, numerical equiva
 2. Implement the domain-specific functionality and compare against documented references.
 3. Integrate compatible dependency releases with contract tests.
 4. Qualify Linux distribution artifacts and document limitations.
+
+## Implementation sequence and acceptance
+
+Own distributed execution, resource requests, task states and data movement. Scientific libraries provide tasks and artifacts; the engine does not define physics.
+
+Start with contracts and independently runnable synthetic fixtures. Implement model families in isolation; integrate only compatible interfaces. Run scientific reference comparisons separately from software checks.
+
+| Checkpoint | Parent | Work | Acceptance evidence |
+| --- | --- | --- | --- |
+| COMP-01.1 | COMP-01 | Define job and artifact identity | Validate declared inputs, output schema versions, partition IDs and resource constraints. Test deterministic identity and incompatible inputs. |
+| COMP-02.1 | COMP-02 | Design a bounded-memory local executor | Implement resource-aware scheduling, atomic result commit, cancellation and restart with failed/partial task fixtures. |
+| COMP-03.1 | COMP-03 | Develop Slurm execution contract | Test submission and state mapping with a local mock, dependency failures, preemption, logs and resumable output. |
+| COMP-04.1 | COMP-04 | Develop HTCondor execution contract | Test queue/state mapping, resource specification, retries, transfer manifest and interrupted job recovery. |
+| COMP-05.1 | COMP-05 | Develop data placement and device limits | Test partition placement, host/device memory budgets, no-GPU fallback, duplicate task prevention and transfer accounting. |
+
+Record the exact test command, input/model versions, expected quantities and tolerance rationale in the validation documentation. Mark a checkpoint complete only when its required evidence exists.
