@@ -16,3 +16,8 @@ Complete these checkpoints within their parent tasks; keep the parent open until
 - [ ] **COMP-03.1 - Develop Slurm execution contract**: Test submission and state mapping with a local mock, dependency failures, preemption, logs and resumable output.
 - [ ] **COMP-04.1 - Develop HTCondor execution contract**: Test queue/state mapping, resource specification, retries, transfer manifest and interrupted job recovery.
 - [ ] **COMP-05.1 - Develop data placement and device limits**: Test partition placement, host/device memory budgets, no-GPU fallback, duplicate task prevention and transfer accounting.
+
+## Observation and spectral qualification checkpoints
+
+- [ ] Add a preflight test for short local simulation jobs that records sample count, channel count, dtype, expected bytes, intermediate workspace and model/checksum provenance. Reject over-budget work before allocating output or submitting to a scheduler.
+- [ ] Validate reproducibility across chunk boundaries, worker ordering and retries; reserve larger Slurm/HTCondor stages for explicitly configured workloads.
