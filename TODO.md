@@ -21,3 +21,8 @@ Complete these checkpoints within their parent tasks; keep the parent open until
 
 - [ ] Add a preflight test for short local simulation jobs that records sample count, channel count, dtype, expected bytes, intermediate workspace and model/checksum provenance. Reject over-budget work before allocating output or submitting to a scheduler.
 - [ ] Validate reproducibility across chunk boundaries, worker ordering and retries; reserve larger Slurm/HTCondor stages for explicitly configured workloads.
+
+## Next integrated scientific milestones (2026-12-29)
+
+- [ ] **COMP-01.2**: Extend the immutable task manifest for orbit/geometry/source SHA-256, estimator metadata, frequency/sky/time ranges and RNG stream IDs. Test duplicate/missing partitions, overlap at retarded-delay boundaries and reproducibility on retry.
+- [ ] **COMP-02.2 / COMP-06.1**: Run the bounded CReMA moving-response and ET correlated-covariance experiments as representative task fixtures with explicit disk/RSS limits. Partition future sky integration by coordinates, then verify deterministic weighted reduction and valid-support handling before using cluster backends.
