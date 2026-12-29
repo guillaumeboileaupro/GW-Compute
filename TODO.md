@@ -26,3 +26,8 @@ Complete these checkpoints within their parent tasks; keep the parent open until
 
 - [ ] **COMP-01.2**: Extend the immutable task manifest for orbit/geometry/source SHA-256, estimator metadata, frequency/sky/time ranges and RNG stream IDs. Test duplicate/missing partitions, overlap at retarded-delay boundaries and reproducibility on retry.
 - [ ] **COMP-02.2 / COMP-06.1**: Run the bounded CReMA moving-response and ET correlated-covariance experiments as representative task fixtures with explicit disk/RSS limits. Partition future sky integration by coordinates, then verify deterministic weighted reduction and valid-support handling before using cluster backends.
+
+## Native-first architecture correction
+
+- [ ] **Native production gate**: Own Rust orchestration, bounded local CPU/GPU jobs, distributed task contracts and independent Slurm/HTCondor adapters. Keep native kernels and source data out of scheduler code. Record owned native API, shared data schema, independent scientific parity, Linux build, parallel CPU and bounded-memory measurements. Qualify CUDA/ROCm and distributed execution by workload; do not close this gate on documentation or Python-only tests.
+- [ ] **Constants and configuration gate**: Audit all physical literals and consume versioned GW-Constants where applicable; retain explicit configuration, reference fixtures and historical parameter sets; test unit and binary64 parity.
