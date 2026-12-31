@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub mod checkpoint;
+pub mod run_manifest;
+
 use std::num::NonZeroU32;
 use std::num::NonZeroU64;
 

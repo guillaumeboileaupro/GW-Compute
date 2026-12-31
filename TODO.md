@@ -25,6 +25,7 @@ Complete these checkpoints within their parent tasks; keep the parent open until
 ## Next integrated scientific milestones (2026-12-29)
 
 - [ ] **COMP-01.2**: Extend the immutable task manifest for orbit/geometry/source SHA-256, estimator metadata, frequency/sky/time ranges and RNG stream IDs. Test duplicate/missing partitions, overlap at retarded-delay boundaries and reproducibility on retry.
+- **COMP-01.2 / COMP-02.1 (partial)**: Integrate GW-Core v1 JSON on a single logical axis and resume one local block by canonical manifest and stream ID. Cross-language fixture, partition rejection, failed-write replay and concurrent no-clobber tests are in `tests/gw_core_resume.rs`. Multi-axis/retarded-delay support, scheduler integration and resource enforcement remain open. See [validation](docs/VALIDATION.md#gw-core-v1-manifest-and-local-chunk-resume).
 - [ ] **COMP-02.2 / COMP-06.1**: Run the bounded CReMA moving-response and ET correlated-covariance experiments as representative task fixtures with explicit disk/RSS limits. Partition future sky integration by coordinates, then verify deterministic weighted reduction and valid-support handling before using cluster backends.
 
 ## Native-first architecture correction
