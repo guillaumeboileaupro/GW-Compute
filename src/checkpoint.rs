@@ -22,6 +22,8 @@ pub enum SchedulerState {
     /// The scheduler retains the attempt, including queued or held jobs.
     Active,
     Completed,
+    /// A terminal failure or cancellation requiring an explicit operator decision.
+    Blocked,
     /// The attempt has stopped and the scheduler will not restart it itself.
     Interrupted,
 }

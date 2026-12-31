@@ -91,3 +91,14 @@ remain separate work. In production, the caller must refresh scheduler
 state and deduplicate submissions if another controller can act between
 planning and submission. Network filesystem and scheduler-managed
 transfer behavior were outside the simulation.
+
+## Scheduler command adapters
+
+The [Slurm and HTCondor adapters](SCHEDULERS.md) are exercised with an
+injected command runner. The tests verify resource and argument encoding,
+queue-to-history fallback, preservation of a completed artifact,
+replacement of only the interrupted job, no resubmission after a live
+requeue and rejection of missing, malformed or ambiguous scheduler
+records. One local subprocess test verifies that stdin reaches the
+program unchanged. Run `cargo test --locked --test scheduler_adapters`.
+These tests require neither scheduler installation nor a real cluster.
