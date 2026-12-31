@@ -15,6 +15,7 @@ Complete these checkpoints within their parent tasks; keep the parent open until
 - [ ] **COMP-02.1 - Design a bounded-memory local executor**: Implement resource-aware scheduling, atomic result commit, cancellation and restart with failed/partial task fixtures.
 - [ ] **COMP-03.1 - Develop Slurm execution contract**: Test submission and state mapping with a local mock, dependency failures, preemption, logs and resumable output.
 - [ ] **COMP-04.1 - Develop HTCondor execution contract**: Test queue/state mapping, resource specification, retries, transfer manifest and interrupted job recovery.
+- **COMP-03.1 / COMP-04.1 (partial)**: Simulate distributed resume for Slurm and HTCondor on the same GW-Core manifest. Verify only terminal interrupted chunks without committed output are relaunched, and reject incomplete/ambiguous scheduler snapshots. See [simulator evidence](docs/VALIDATION.md#scheduler-resume-with-local-simulators). Production scheduler adapters and cluster qualification remain open.
 - [ ] **COMP-05.1 - Develop data placement and device limits**: Test partition placement, host/device memory budgets, no-GPU fallback, duplicate task prevention and transfer accounting.
 
 ## Observation and spectral qualification checkpoints

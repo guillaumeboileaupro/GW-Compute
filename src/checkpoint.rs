@@ -2,6 +2,7 @@
 //! Local, manifest-bound checkpoint storage for completed partitions.
 
 use crate::run_manifest::{ChunkManifest, RunManifest};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,24 @@ use tempfile::NamedTempFile;
 pub enum ChunkOutcome {
     Committed,
     AlreadyCommitted,
+}
+
+/// Scheduler-neutral state of the latest known attempt for a chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedulerState {
+    /// This chunk has no submission yet.
+    NotSubmitted,
+    /// The scheduler retains the attempt, including queued or held jobs.
+    Active,
+    Completed,
+    /// The attempt has stopped and the scheduler will not restart it itself.
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChunkObservation {
+    pub stream_id: u64,
+    pub state: SchedulerState,
 }
 
 /// A local output directory bound to a single GW-Core run manifest.
@@ -59,6 +78,63 @@ impl CheckpointStore {
         self.chunk(stream_id)?;
         let path = self.artifact_path(stream_id);
         Ok(regular_file_exists(&path)?.then_some(path))
+    }
+
+    /// Plan retries in manifest order from one complete scheduler snapshot.
+    ///
+    /// The caller resolves the latest attempt for each chunk before planning.
+    /// This method only plans retries; the caller owns scheduler submission.
+    pub fn interrupted_chunks(
+        &self,
+        observed_run: &RunManifest,
+        observations: &[ChunkObservation],
+    ) -> io::Result<Vec<ChunkManifest>> {
+        if observed_run != &self.manifest {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "scheduler snapshot belongs to a different run",
+            ));
+        }
+        let mut states = BTreeMap::new();
+        for observation in observations {
+            if states
+                .insert(observation.stream_id, observation.state)
+                .is_some()
+            {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "duplicate chunk in scheduler snapshot",
+                ));
+            }
+        }
+
+        let mut retry = Vec::new();
+        for chunk in self.manifest.chunks() {
+            let state = states.remove(&chunk.stream_id).ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "missing chunk in scheduler snapshot",
+                )
+            })?;
+            let committed = regular_file_exists(&self.artifact_path(chunk.stream_id))?;
+            match (state, committed) {
+                (SchedulerState::Completed, false) => {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "completed chunk has no committed artifact",
+                    ));
+                }
+                (SchedulerState::Interrupted, false) => retry.push(*chunk),
+                _ => {}
+            }
+        }
+        if !states.is_empty() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "unknown chunk in scheduler snapshot",
+            ));
+        }
+        Ok(retry)
     }
 
     /// Run one chunk and save its output after successful completion.

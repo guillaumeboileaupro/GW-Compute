@@ -52,3 +52,42 @@ fresh execution, and test competing writers and mismatched manifests.
 The tests use synthetic outputs and a local filesystem. Slurm,
 HTCondor, output checksum verification, crash recovery on network
 filesystems and the full resource-aware executor remain separate work.
+
+## Scheduler resume with local simulators
+
+`CheckpointStore::interrupted_chunks` builds a retry plan from a
+complete snapshot for the same canonical GW-Core run. It requires one
+current observation per declared stream. An incomplete, duplicate,
+foreign or inconsistent snapshot fails before any plan is returned.
+A scheduler-completed block without a committed artifact is an error.
+
+A confirmed terminal interruption with no artifact is eligible for
+retry. Queued, running, suspended, held and never-submitted blocks stay
+out of the retry plan. An existing committed artifact takes precedence
+over a later interrupted status. The plan preserves original chunk
+ranges and stream IDs in manifest order.
+
+The tests simulate Slurm timeout and node failure and HTCondor terminal,
+signal-exited attempts from job history. Slurm-requeued and HTCondor-idle
+attempts remain under scheduler control. The HTCondor model treats a
+signal exit as terminal only after history confirms that the job is no
+longer queued and will not be automatically retried. See the [Slurm job
+states](https://slurm.schedmd.com/job_state_codes.html) and the [HTCondor
+job ClassAd attributes](https://htcondor.readthedocs.io/en/latest/classad-attributes/job-classad-attributes.html).
+
+Each simulator starts with eight blocks and records submissions.
+Exactly streams 8 and 12 are relaunched. The two committed outputs
+are preserved, including one whose scheduler attempt is marked
+interrupted. A second planning pass after submission finds nothing to
+retry. The resumed bytes match a fresh run on both streams.
+
+```bash
+cargo test --locked --test scheduler_resume
+```
+
+These in-process simulations use the local checkpoint store. Production
+scheduler submission, polling and reconciliation across controllers
+remain separate work. In production, the caller must refresh scheduler
+state and deduplicate submissions if another controller can act between
+planning and submission. Network filesystem and scheduler-managed
+transfer behavior were outside the simulation.
