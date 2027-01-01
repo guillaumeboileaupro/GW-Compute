@@ -2,6 +2,8 @@
 use std::num::NonZeroU32;
 use std::num::NonZeroU64;
 
+pub mod workload;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobResources {
     pub cpu_cores: NonZeroU32,
