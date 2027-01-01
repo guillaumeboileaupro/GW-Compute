@@ -21,3 +21,8 @@ jobs:
         run: python3 scripts/check_specification.py
       - name: Run implementation tests
         run: cargo test --locked
+      - name: Test and write workload evidence
+        run: |
+          cargo build --locked --release --example local_workload
+          python3 -m unittest discover -s tests -v
+          python3 scripts/notebook_evidence.py "$RUNNER_TEMP/evidence"
