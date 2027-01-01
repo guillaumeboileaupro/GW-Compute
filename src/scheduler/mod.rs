@@ -191,3 +191,38 @@ fn numeric_id(value: &str) -> io::Result<u64> {
     }
     value.parse().map_err(invalid_response)
 }
+
+pub(crate) fn validate_submission_tag(tag: &str) -> io::Result<()> {
+    let Some(uuid) = tag.strip_prefix("gwc-") else {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "invalid submission tag",
+        ));
+    };
+    if uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+            }
+        })
+    {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "invalid submission tag",
+        ))
+    }
+}
+
+fn unique_submission<Id: Ord>(ids: impl IntoIterator<Item = Id>) -> io::Result<Option<Id>> {
+    let mut ids: BTreeSet<_> = ids.into_iter().collect();
+    if ids.len() > 1 {
+        return Err(invalid_response(
+            "multiple scheduler jobs match the submission tag",
+        ));
+    }
+    Ok(ids.pop_first())
+}

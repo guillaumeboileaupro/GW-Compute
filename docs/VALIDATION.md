@@ -105,16 +105,19 @@ These tests require neither scheduler installation nor a real cluster.
 
 ## Durable controller recovery
 
-Run `cargo test --locked --test controller_restart` on Linux. Four tests
+Run `cargo test --locked --test controller_restart` on Linux. Five tests
 use simulated scheduler commands and a real local journal. Each backend
 reopens persisted IDs and states, replaces just the interrupted block,
 and reopens again without submitting a duplicate. The completed
 artifact is unchanged. The tests also exercise writer exclusion and
 scope and backend binding.
 
-A subprocess exits after a replacement is accepted by the Slurm mock
-but before the ID reaches the controller. Reopening retains the prior
-job ID and the unknown-submission state. The controller suppresses all
-automatic retry until the test supplies the accepted ID and then tracks
-that job without a new submission. A missing initialized journal fails
-closed. No scheduler installation or networked cluster is required.
+Separate subprocesses stop after Slurm and HTCondor mocks accept a
+replacement and before the ID reaches the controller. After reopening,
+an initially missing lookup and a conflicting lookup both generate zero
+new submissions. Slurm recovery adopts the same ID reported by the queue
+and history. HTCondor recovery adopts a historical job with a committed
+artifact. A further restart reuses the saved IDs without resubmitting.
+Legacy unknown attempts without tags still require explicit
+reconciliation. A missing initialized journal fails closed. These tests
+require neither scheduler installation nor a networked cluster.

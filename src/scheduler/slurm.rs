@@ -2,7 +2,9 @@
 use super::{
     checked_stdout, invalid_response, numeric_id, CommandRunner, JobSpec, ProcessRunner, Scheduler,
 };
+use super::{unique_submission, validate_submission_tag};
 use crate::checkpoint::SchedulerState;
+use crate::controller::PersistentScheduler;
 use std::fmt;
 use std::io;
 use std::str::FromStr;
@@ -40,30 +42,7 @@ impl<R: CommandRunner> Scheduler for Slurm<R> {
     type JobId = SlurmJobId;
 
     fn submit(&self, job: &JobSpec) -> io::Result<Self::JobId> {
-        job.validate()?;
-        let mut args = vec![
-            "--parsable".into(),
-            "--no-requeue".into(),
-            "--ntasks=1".into(),
-            format!("--cpus-per-task={}", job.resources.cpu_cores),
-            format!("--mem={}M", job.memory_mib()),
-            format!(
-                "--time={}",
-                job.resources.walltime_seconds.get().div_ceil(60)
-            ),
-        ];
-        if job.resources.accelerator_count > 0 {
-            args.push(format!("--gpus={}", job.resources.accelerator_count));
-        }
-        let argv = std::iter::once(&job.executable)
-            .chain(&job.arguments)
-            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let script = format!("#!/bin/sh\nexec {argv}\n");
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        let reply = checked_stdout("sbatch", self.0.run("sbatch", &args, Some(&script))?)?;
-        reply.trim().parse()
+        self.submit_job(job, None)
     }
 
     fn poll(&self, id: &Self::JobId) -> io::Result<SchedulerState> {
@@ -105,6 +84,91 @@ impl<R: CommandRunner> Scheduler for Slurm<R> {
                 "Slurm job has no unambiguous supported accounting state",
             )),
         }
+    }
+}
+
+impl<R: CommandRunner> Slurm<R> {
+    fn submit_job(&self, job: &JobSpec, tag: Option<&str>) -> io::Result<SlurmJobId> {
+        job.validate()?;
+        let mut args = vec![
+            "--parsable".into(),
+            "--no-requeue".into(),
+            "--ntasks=1".into(),
+            format!("--cpus-per-task={}", job.resources.cpu_cores),
+            format!("--mem={}M", job.memory_mib()),
+            format!(
+                "--time={}",
+                job.resources.walltime_seconds.get().div_ceil(60)
+            ),
+        ];
+        if let Some(tag) = tag {
+            args.push(format!("--job-name={tag}"));
+        }
+        if job.resources.accelerator_count > 0 {
+            args.push(format!("--gpus={}", job.resources.accelerator_count));
+        }
+        let argv = std::iter::once(&job.executable)
+            .chain(&job.arguments)
+            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!("#!/bin/sh\nexec {argv}\n");
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let reply = checked_stdout("sbatch", self.0.run("sbatch", &args, Some(&script))?)?;
+        reply.trim().parse()
+    }
+}
+
+impl<R: CommandRunner> PersistentScheduler for Slurm<R> {
+    const BACKEND: &'static str = "slurm";
+
+    fn submit_tagged(&self, job: &JobSpec, tag: &str) -> io::Result<Self::JobId> {
+        validate_submission_tag(tag)?;
+        self.submit_job(job, Some(tag))
+    }
+
+    fn find_submission(&self, tag: &str) -> io::Result<Option<Self::JobId>> {
+        validate_submission_tag(tag)?;
+        let name = format!("--job-name={tag}");
+        let live = checked_stdout(
+            "squeue",
+            self.0.run(
+                "squeue",
+                &["--local", "--all", "--noheader", &name, "--format=%i|%j"],
+                None,
+            )?,
+        )?;
+        let history = checked_stdout(
+            "sacct",
+            self.0.run(
+                "sacct",
+                &[
+                    "--noheader",
+                    "--parsable2",
+                    "--allocations",
+                    "--local",
+                    "--starttime=1970-01-01",
+                    &name,
+                    "--format=JobIDRaw,JobName%64",
+                ],
+                None,
+            )?,
+        )?;
+        let ids = live
+            .lines()
+            .chain(history.lines())
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let (id, name) = line
+                    .split_once('|')
+                    .ok_or_else(|| invalid_response("invalid Slurm submission record"))?;
+                if name.trim() != tag {
+                    return Err(invalid_response("mismatched Slurm submission tag"));
+                }
+                id.trim().parse()
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        unique_submission(ids)
     }
 }
 

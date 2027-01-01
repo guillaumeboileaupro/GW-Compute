@@ -34,14 +34,18 @@ and [HTCondor submit language](https://htcondor.readthedocs.io/en/latest/man-pag
    block, and `Controller::poll` to update its last observed state.
    Call `Controller::resume_interrupted` to refresh existing jobs and
    replace only confirmed interrupted attempts without committed output.
-4. The controller persists `SubmissionUnknown` before invoking the
-   scheduler. After acknowledgment it atomically replaces that state
-   with the job ID. If the process stops in between, recovery pauses
-   until the caller verifies the queue or scheduler records. Use
-   `reconcile_submission(stream_id, Some(id))` after confirming an
-   accepted job. Use `None` only after confirming that no job was
-   created. This restores the previous attempt for a fresh poll, or
-   resets an initial submission to the unsubmitted state.
+4. The controller persists `SubmissionUnknown` with a unique correlation
+   tag before invoking the scheduler. Slurm carries it as the job name.
+   HTCondor carries it as the `GWComputeSubmission` job attribute. When
+   the controller polls or resumes after a restart, it searches the
+   queue and accounting history for that exact tag. One matching job ID
+   is adopted and persisted, including when it appears in both views.
+   Missing, conflicting or unreadable records keep the submission
+   unknown and prevent automatic resubmission. Use
+   `reconcile_submission` for pre-existing journal entries without a
+   tag, or for an operator-confirmed outcome when records remain
+   unavailable. Pass `None` only after confirming that no job was
+   created.
 
 The controller owns both its journal and lock file. Preserve them with
 the checkpoint data. It refuses to recreate an initialized journal
@@ -69,7 +73,9 @@ verifies the subprocess stdin path. Run them with
 
 The implementation targets Linux with Rust 1.89 or later and single-job
 submissions in one Slurm cluster or default HTCondor schedd. The controller
-tests use a local filesystem. Real cluster behavior and locking semantics
-on network filesystems need separate validation. Automatic reconciliation
-of unknown submissions, job arrays, federated Slurm IDs, staging and
-scheduler cancellation remain open.
+tests use a local filesystem. Recovery depends on the scheduler preserving
+job names or ClassAd attributes in its active queue and accounting history.
+An empty lookup can mean delayed or expired history, so it never authorizes
+a new submission. Real cluster behavior and locking semantics on network
+filesystems need separate validation. Job arrays, federated Slurm IDs,
+staging and scheduler cancellation remain open.

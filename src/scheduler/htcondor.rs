@@ -2,7 +2,9 @@
 use super::{
     checked_stdout, invalid_response, numeric_id, CommandRunner, JobSpec, ProcessRunner, Scheduler,
 };
+use super::{unique_submission, validate_submission_tag};
 use crate::checkpoint::SchedulerState;
+use crate::controller::PersistentScheduler;
 use serde::Deserialize;
 use std::fmt;
 use std::io::{self, ErrorKind};
@@ -50,18 +52,7 @@ impl<R: CommandRunner> Scheduler for HtCondor<R> {
     type JobId = HtCondorJobId;
 
     fn submit(&self, job: &JobSpec) -> io::Result<Self::JobId> {
-        let description = submit_description(job)?;
-        let args = ["-terse", "-single-cluster", "-maxjobs", "1", "-"];
-        let reply = checked_stdout(
-            "condor_submit",
-            self.0.run("condor_submit", &args, Some(&description))?,
-        )?;
-        let pieces: Vec<_> = reply.split_whitespace().collect();
-        match pieces.as_slice() {
-            [id] => id.parse(),
-            [first, "-", last] if first == last => first.parse(),
-            _ => Err(invalid_response("expected one HTCondor job ID")),
-        }
+        self.submit_job(job, None)
     }
 
     fn poll(&self, id: &Self::JobId) -> io::Result<SchedulerState> {
@@ -94,7 +85,73 @@ impl<R: CommandRunner> Scheduler for HtCondor<R> {
     }
 }
 
-fn submit_description(job: &JobSpec) -> io::Result<String> {
+impl<R: CommandRunner> HtCondor<R> {
+    fn submit_job(&self, job: &JobSpec, tag: Option<&str>) -> io::Result<HtCondorJobId> {
+        let description = submit_description(job, tag)?;
+        let args = ["-terse", "-single-cluster", "-maxjobs", "1", "-"];
+        let reply = checked_stdout(
+            "condor_submit",
+            self.0.run("condor_submit", &args, Some(&description))?,
+        )?;
+        let pieces: Vec<_> = reply.split_whitespace().collect();
+        match pieces.as_slice() {
+            [id] => id.parse(),
+            [first, "-", last] if first == last => first.parse(),
+            _ => Err(invalid_response("expected one HTCondor job ID")),
+        }
+    }
+}
+
+impl<R: CommandRunner> PersistentScheduler for HtCondor<R> {
+    const BACKEND: &'static str = "htcondor";
+
+    fn submit_tagged(&self, job: &JobSpec, tag: &str) -> io::Result<Self::JobId> {
+        validate_submission_tag(tag)?;
+        self.submit_job(job, Some(tag))
+    }
+
+    fn find_submission(&self, tag: &str) -> io::Result<Option<Self::JobId>> {
+        validate_submission_tag(tag)?;
+        let constraint = format!("GWComputeSubmission == \"{tag}\"");
+        let args = [
+            "-constraint",
+            &constraint,
+            "-json",
+            "-attributes",
+            "ClusterId,ProcId,GWComputeSubmission",
+        ];
+        let mut ids = Vec::new();
+        for program in ["condor_q", "condor_history"] {
+            let stdout = checked_stdout(program, self.0.run(program, &args, None)?)?;
+            let records: Vec<SubmissionAd> =
+                serde_json::from_str(&stdout).map_err(invalid_response)?;
+            for record in records {
+                if record.tag != tag || record.cluster == 0 {
+                    return Err(invalid_response(
+                        "invalid or mismatched HTCondor submission record",
+                    ));
+                }
+                ids.push(HtCondorJobId {
+                    cluster: record.cluster,
+                    process: record.process,
+                });
+            }
+        }
+        unique_submission(ids)
+    }
+}
+
+#[derive(Deserialize)]
+struct SubmissionAd {
+    #[serde(rename = "ClusterId")]
+    cluster: u64,
+    #[serde(rename = "ProcId")]
+    process: u64,
+    #[serde(rename = "GWComputeSubmission")]
+    tag: String,
+}
+
+fn submit_description(job: &JobSpec, tag: Option<&str>) -> io::Result<String> {
     job.validate()?;
     // The submit language expands dollar macros even inside quoted strings.
     if !job
@@ -117,12 +174,15 @@ fn submit_description(job: &JobSpec) -> io::Result<String> {
         .map(|arg| format!("'{}'", arg.replace('\'', "''").replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" ");
+    let tag_field = tag
+        .map(|value| format!("+GWComputeSubmission = \"{value}\"\n"))
+        .unwrap_or_default();
     Ok(format!(
         concat!(
             "universe = vanilla\nexecutable = {}\narguments = \"{}\"\n",
             "should_transfer_files = NO\ntransfer_executable = False\n",
             "request_cpus = {}\nrequest_memory = {}MB\nrequest_gpus = {}\n",
-            "allowed_execute_duration = {}\nmax_retries = 0\nqueue 1\n",
+            "allowed_execute_duration = {}\nmax_retries = 0\n{}queue 1\n",
         ),
         job.executable,
         argv,
@@ -130,6 +190,7 @@ fn submit_description(job: &JobSpec) -> io::Result<String> {
         job.memory_mib(),
         job.resources.accelerator_count,
         job.resources.walltime_seconds,
+        tag_field,
     ))
 }
 

@@ -3,7 +3,7 @@
 
 use crate::checkpoint::{CheckpointStore, ChunkObservation, SchedulerState};
 use crate::run_manifest::{ChunkManifest, RunManifest};
-use crate::scheduler::{CommandRunner, HtCondor, JobSpec, Scheduler, Slurm};
+use crate::scheduler::{validate_submission_tag, JobSpec, Scheduler};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -18,14 +18,9 @@ const LOCK: &str = "scheduler-controller.lock";
 
 pub trait PersistentScheduler: Scheduler {
     const BACKEND: &'static str;
-}
 
-impl<R: CommandRunner> PersistentScheduler for Slurm<R> {
-    const BACKEND: &'static str = "slurm";
-}
-
-impl<R: CommandRunner> PersistentScheduler for HtCondor<R> {
-    const BACKEND: &'static str = "htcondor";
+    fn submit_tagged(&self, job: &JobSpec, tag: &str) -> io::Result<Self::JobId>;
+    fn find_submission(&self, tag: &str) -> io::Result<Option<Self::JobId>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -46,6 +41,8 @@ pub enum JobAttempt {
 struct JobRecord {
     stream_id: u64,
     attempt: JobAttempt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    submission_tag: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -119,6 +116,7 @@ where
                         .map(|&stream_id| JobRecord {
                             stream_id,
                             attempt: JobAttempt::NotSubmitted,
+                            submission_tag: None,
                         })
                         .collect(),
                 };
@@ -138,7 +136,16 @@ where
             ));
         }
         let mut job_ids = BTreeSet::new();
+        let mut tags = BTreeSet::new();
         for record in &ledger.jobs {
+            if let Some(tag) = &record.submission_tag {
+                validate_submission_tag(tag).map_err(invalid_ledger)?;
+                if record.attempt == JobAttempt::NotSubmitted || !tags.insert(tag) {
+                    return Err(invalid_ledger(
+                        "invalid or duplicate scheduler submission tag",
+                    ));
+                }
+            }
             if let Some(value) = stored_id(&record.attempt) {
                 let parsed = value.parse::<S::JobId>()?;
                 if parsed.to_string() != value || !job_ids.insert(parsed) {
@@ -183,6 +190,7 @@ where
     pub fn poll(&mut self, stream_id: u64) -> io::Result<SchedulerState> {
         self.check_writable()?;
         let index = self.index(stream_id)?;
+        self.recover_submission(index)?;
         let (observation, update) = self.observe(index)?;
         if let Some(attempt) = update {
             self.ledger.jobs[index].attempt = attempt;
@@ -197,6 +205,9 @@ where
         mut job_for: impl FnMut(&ChunkManifest) -> io::Result<JobSpec>,
     ) -> io::Result<Vec<u64>> {
         self.check_writable()?;
+        for index in 0..self.ledger.jobs.len() {
+            self.recover_submission(index)?;
+        }
         let updates = (0..self.ledger.jobs.len())
             .map(|index| self.observe(index))
             .collect::<io::Result<Vec<_>>>()?;
@@ -258,7 +269,26 @@ where
                 None => JobAttempt::NotSubmitted,
             },
         };
+        self.ledger.jobs[index].submission_tag = None;
         self.ledger.jobs[index].attempt = attempt;
+        self.persist()
+    }
+
+    fn recover_submission(&mut self, index: usize) -> io::Result<()> {
+        let record = &self.ledger.jobs[index];
+        if !matches!(record.attempt, JobAttempt::SubmissionUnknown { .. }) {
+            return Ok(());
+        }
+        let tag = record.submission_tag.as_deref().ok_or_else(|| {
+            io::Error::other("legacy unknown submission has no tag; reconcile it explicitly")
+        })?;
+        let id = self.scheduler.find_submission(tag)?.ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::WouldBlock,
+                "submission is not yet visible; automatic retry remains blocked",
+            )
+        })?;
+        self.ledger.jobs[index].attempt = self.new_tracked(index, id)?;
         self.persist()
     }
 
@@ -291,9 +321,13 @@ where
 
     fn submit(&mut self, index: usize, job: &JobSpec) -> io::Result<()> {
         let previous_job_id = stored_id(&self.ledger.jobs[index].attempt).map(str::to_owned);
+        let uuid = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+        let tag = format!("gwc-{}", uuid.trim());
+        validate_submission_tag(&tag)?;
         self.ledger.jobs[index].attempt = JobAttempt::SubmissionUnknown { previous_job_id };
+        self.ledger.jobs[index].submission_tag = Some(tag.clone());
         self.persist()?;
-        let id = self.scheduler.submit(job)?;
+        let id = self.scheduler.submit_tagged(job, &tag)?;
         self.ledger.jobs[index].attempt = self.new_tracked(index, id)?;
         self.persist()
     }
