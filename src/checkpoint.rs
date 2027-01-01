@@ -15,7 +15,8 @@ pub enum ChunkOutcome {
 }
 
 /// Scheduler-neutral state of the latest known attempt for a chunk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SchedulerState {
     /// This chunk has no submission yet.
     NotSubmitted,
@@ -73,6 +74,10 @@ impl CheckpointStore {
             ));
         }
         Ok(Self { root, manifest })
+    }
+
+    pub(crate) fn context(&self) -> (&Path, &RunManifest) {
+        (&self.root, &self.manifest)
     }
 
     /// Return the path of a committed result, if present.

@@ -22,18 +22,31 @@ and [HTCondor submit language](https://htcondor.readthedocs.io/en/latest/man-pag
    `CheckpointStore::open`. Use a filesystem visible to the workers and
    the controller. Each worker should commit its own chunk through the
    checkpoint protocol.
-2. Build a `JobSpec` with an absolute worker path, argument list and
-   `JobResources`. Call `submit_new` with `Attempt::NotSubmitted`.
-   Associate the returned job ID with the chunk stream ID. The adapter
-   job IDs support display and parsing for external storage.
-3. Retain the latest `Attempt` for every chunk. For a recovery pass,
-   call `resume_interrupted` with that mutable list and a function that
-   rebuilds each worker command from its original manifest chunk. The
-   controller checks the checkpoint and scheduler again before submitting a replacement. Accepted replacement IDs update the list immediately.
-4. Save the attempt map in the calling application. If a submission
-   returns an unusable reply, the attempt becomes `SubmissionUnknown`.
-   Other accepted IDs from the same pass are preserved. Reconcile the
-   unknown attempt with the scheduler before authorizing a new one.
+2. Open `controller::Controller` with that store, a scheduler adapter
+   and a stable scope identifying the scheduler endpoint and account.
+   Open it with the same scope after a restart. The journal
+   `scheduler-attempts.json` binds to the canonical manifest, scheduler
+   backend and scope and records the latest job ID and observed state
+   for every stream. An exclusive file lock prevents a second controller
+   from acting on the same checkpoint directory.
+3. Build a `JobSpec` with an absolute worker path, argument list and
+   `JobResources`. Call `Controller::submit_new` to submit an untracked
+   block, and `Controller::poll` to update its last observed state.
+   Call `Controller::resume_interrupted` to refresh existing jobs and
+   replace only confirmed interrupted attempts without committed output.
+4. The controller persists `SubmissionUnknown` before invoking the
+   scheduler. After acknowledgment it atomically replaces that state
+   with the job ID. If the process stops in between, recovery pauses
+   until the caller verifies the queue or scheduler records. Use
+   `reconcile_submission(stream_id, Some(id))` after confirming an
+   accepted job. Use `None` only after confirming that no job was
+   created. This restores the previous attempt for a fresh poll, or
+   resets an initial submission to the unsubmitted state.
+
+The controller owns both its journal and lock file. Preserve them with
+the checkpoint data. It refuses to recreate an initialized journal
+that has disappeared. The lower-level scheduler and in-memory helpers
+remain available to callers that handle their own persistence.
 
 Memory requests round up to MiB. Slurm rounds wall time up to minutes.
 HTCondor uses `allowed_execute_duration` in seconds, which may place an
@@ -54,8 +67,9 @@ retry after an ambiguous acknowledgement. A local `/bin/cat` test
 verifies the subprocess stdin path. Run them with
 `cargo test --locked --test scheduler_adapters`.
 
-The implementation targets single-job submissions in a single Slurm
-cluster or the default HTCondor schedd. The caller owns persistence and
-single-controller coordination. Exactly-once submissions across
-controller crashes, job arrays, federated Slurm IDs, transfer staging,
-scheduler cancellation and verification on real clusters remain open.
+The implementation targets Linux with Rust 1.89 or later and single-job
+submissions in one Slurm cluster or default HTCondor schedd. The controller
+tests use a local filesystem. Real cluster behavior and locking semantics
+on network filesystems need separate validation. Automatic reconciliation
+of unknown submissions, job arrays, federated Slurm IDs, staging and
+scheduler cancellation remain open.

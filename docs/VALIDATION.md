@@ -102,3 +102,19 @@ requeue and rejection of missing, malformed or ambiguous scheduler
 records. One local subprocess test verifies that stdin reaches the
 program unchanged. Run `cargo test --locked --test scheduler_adapters`.
 These tests require neither scheduler installation nor a real cluster.
+
+## Durable controller recovery
+
+Run `cargo test --locked --test controller_restart` on Linux. Four tests
+use simulated scheduler commands and a real local journal. Each backend
+reopens persisted IDs and states, replaces just the interrupted block,
+and reopens again without submitting a duplicate. The completed
+artifact is unchanged. The tests also exercise writer exclusion and
+scope and backend binding.
+
+A subprocess exits after a replacement is accepted by the Slurm mock
+but before the ID reaches the controller. Reopening retains the prior
+job ID and the unknown-submission state. The controller suppresses all
+automatic retry until the test supplies the accepted ID and then tracks
+that job without a new submission. A missing initialized journal fails
+closed. No scheduler installation or networked cluster is required.
